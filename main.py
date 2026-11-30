@@ -60,6 +60,25 @@ def _bling_agora():  # 1.19.0: atualiza o Bling desde set/2026 para as despesas 
             print(f"[BLING] empresa {eid} erro {ex}", flush=True)
 
 
+def _diag_emprestimo():  # DIAG temporário (30/11): empréstimo no extrato do MP
+    import time as _t
+    _t.sleep(10)
+    try:
+        from db import MLExtrato as _E
+        with SessionLocal() as s:
+            for d, ident, n, cr, db_ in s.execute(select(_E.descricao, _E.identificacao, func.count(), func.sum(_E.credito), func.sum(_E.debito))
+                                               .where(_E.empresa_id == 1, _E.order_id.is_(None)).group_by(_E.descricao, _E.identificacao)).all():
+                print(f"[DIAG] sem_pedido {d} | {ident} n={n} cred={cr} deb={db_}", flush=True)
+            for x in s.scalars(select(_E).where(_E.empresa_id == 1, _E.order_id.is_(None), _E.debito > 0).order_by(_E.debito.desc()).limit(25)).all():
+                print(f"[DIAG] maior {x.data} {x.tipo_registro} {x.descricao} deb={x.debito} cred={x.credito} origem={x.origem_id} ident={x.identificacao} "
+                      f"ext={(getattr(x, 'referencia', '') or '')[:40]}", flush=True)
+            cols = [c.name for c in _E.__table__.columns]
+            print(f"[DIAG] colunas {cols}", flush=True)
+    except Exception:  # noqa: BLE001
+        import traceback
+        print(f"[DIAG] erro {traceback.format_exc()}", flush=True)
+
+
 @app.on_event("startup")
 def iniciar():
     db.criar_tabelas()
@@ -112,6 +131,8 @@ def iniciar():
             for p in s.scalars(select(Produto).where(Produto.custo.is_not(None))).all():
                 s.add(ProdutoCusto(produto_id=p.id, mes_inicio="2000-01", custo=p.custo, criado_por=p.custo_por or "migração"))
             set_config(s, "migracao_custo_vigencia", "1")
+        if os.environ.get("INTEGRA_SEM_THREADS") != "1":
+            threading.Thread(target=_diag_emprestimo, daemon=True).start()
         if get_config(s, "migracao_1190_bling") != "1":
             set_config(s, "migracao_1190_bling", "1")
             s.commit()
