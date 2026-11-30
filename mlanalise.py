@@ -371,8 +371,9 @@ def dre(s, emp: Empresa, ini, fim):
         linhas.append({"codigo": cod, "nome": nome if cod != "IMP" else f"{nome} ({_br(float(emp.ml_imposto_aliq or 0))}%)",
                        "origem": ORIGEM.get(cod, ""),
                        "tipo": tipo, "grupo": form if tipo == "CONTA" and form else None, "valores": vs, "total": tot,
-                       "av": [round(x / b * 100, 1) if b else None for x, b in zip(vs, base)],
-                       "av_total": round(tot / btot * 100, 1) if btot else None,
+                       # análise vertical a partir das vendas líquidas (vendas brutas e reembolsos ficam sem %)
+                       "av": [None if cod in ("RB", "DEV") else (round(x / b * 100, 1) if b else None) for x, b in zip(vs, base)],
+                       "av_total": None if cod in ("RB", "DEV") else (round(tot / btot * 100, 1) if btot else None),
                        "composicao": [{"descricao": k, "valores": [round(y, 2) for y in v], "total": round(sum(v), 2)}
                                       for k, v in sorted(comp[cod].items(), key=lambda kv: -abs(sum(kv[1])))]})
     avisos = []
