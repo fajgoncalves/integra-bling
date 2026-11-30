@@ -66,14 +66,15 @@ def _diag_emprestimo():  # DIAG temporário (30/11): empréstimo no extrato do M
     try:
         from db import MLExtrato as _E
         with SessionLocal() as s:
-            for d, ident, n, cr, db_ in s.execute(select(_E.descricao, _E.identificacao, func.count(), func.sum(_E.credito), func.sum(_E.debito))
-                                               .where(_E.empresa_id == 1, _E.order_id.is_(None)).group_by(_E.descricao, _E.identificacao)).all():
-                print(f"[DIAG] sem_pedido {d} | {ident} n={n} cred={cr} deb={db_}", flush=True)
-            for x in s.scalars(select(_E).where(_E.empresa_id == 1, _E.order_id.is_(None), _E.debito > 0).order_by(_E.debito.desc()).limit(25)).all():
-                print(f"[DIAG] maior {x.data} {x.tipo_registro} {x.descricao} deb={x.debito} cred={x.credito} origem={x.origem_id} ident={x.identificacao} "
-                      f"ext={(getattr(x, 'referencia', '') or '')[:40]}", flush=True)
-            cols = [c.name for c in _E.__table__.columns]
-            print(f"[DIAG] colunas {cols}", flush=True)
+            for x in s.scalars(select(_E).where(_E.empresa_id == 1, _E.order_id.is_(None), _E.descricao == "payment").order_by(_E.data)).all():
+                print(f"[DIAG] pay {x.data} deb={x.debito} cred={x.credito} bruto={x.bruto} tar={x.tarifa_mp} fin={x.financiamento} origem={x.origem_id} ref={(x.referencia or '')[:60]} meio={x.meio}", flush=True)
+            for d in ("reserve_for_debt_payment", "credit_payment", "fee-release_in_advance", "reserve_for_payment", "reserve_for_collateral"):
+                for m, n, cr, db_ in s.execute(select(func.to_char(_E.data, "YYYY-MM"), func.count(), func.sum(_E.credito), func.sum(_E.debito))
+                                               .where(_E.empresa_id == 1, _E.descricao == d).group_by(func.to_char(_E.data, "YYYY-MM"))).all():
+                    print(f"[DIAG] mes {d} {m} n={n} cred={cr} deb={db_}", flush=True)
+            for x in s.scalars(select(_E).where(_E.empresa_id == 1, _E.descricao.in_(("reserve_for_debt_payment", "credit_payment")),
+                                                _E.debito > 3000).order_by(_E.data).limit(30)).all():
+                print(f"[DIAG] grande {x.data} {x.descricao} deb={x.debito} order={x.order_id} ref={(x.referencia or '')[:60]}", flush=True)
     except Exception:  # noqa: BLE001
         import traceback
         print(f"[DIAG] erro {traceback.format_exc()}", flush=True)
