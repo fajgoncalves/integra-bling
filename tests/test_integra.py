@@ -314,6 +314,7 @@ def verifica_mercado_livre(c, eid):
     assert L["TMP"]["valores"] == [-1, -2.5] and L["BONUS"]["valores"] == [0, 0] and L["CML"]["total"] == -138.5
     assert L["COM"]["composicao"][0]["descricao"] == "Tarifa de venda (CV)"
     assert any("resumo da fatura" in c_["descricao"] for c_ in L["TMP"]["composicao"])
+    assert L["VL"]["av_total"] == 100 and all(x in (100, None) for x in L["VL"]["av"]) and len(L["COM"]["av"]) == 2
     assert L["COM"]["origem"] == "API Mercado Livre (faturas)" and L["CONTAB"]["origem"] == "Bling" and L["RES"]["total"] == L["MC"]["total"]
     bc = c.get(f"/api/empresas/{eid}/mlivre/bling_categorias").json()
     assert any(x["codigo"] == "30" for x in bc["categorias"])

@@ -1036,7 +1036,7 @@ const celML = (v) => `<td class="num ${v < 0 ? "neg" : ""}">${v ? brl(v) : '<spa
 
 async function mlDre(e) {
   $("#aba").innerHTML = `<div class="card"><div class="linha entre" style="align-items:flex-end">${seletorPeriodo(() => carregar())}
-    <div class="linha"><label class="chk"><input type="checkbox" id="av" checked> % sobre vendas</label><button class="btn" id="xls">Baixar Excel</button></div></div>
+    <div class="linha"><label class="chk"><input type="checkbox" id="av" checked> % sobre vendas líquidas</label><button class="btn" id="xls">Baixar Excel</button></div></div>
     <div id="dre-avisos" style="margin-top:12px"></div><div id="dre" style="margin-top:8px" class="suave">Carregando...</div></div>
     <div class="card" id="conf"></div>`;
   const abertas = new Set();
@@ -1045,14 +1045,15 @@ async function mlDre(e) {
   const desenhar = () => {
     const av = $("#av").checked;
     $("#dre-avisos").innerHTML = r.avisos.map((a) => `<div class="aviso">${esc(a)}</div>`).join("")
-      + `<div class="suave peq">Vendas, reembolsos, impostos e custo pela data de fechamento dos pedidos; tarifas e bonificações pela data de cada lançamento nas faturas do Mercado Livre e do Mercado Pago; despesas do Bling pela data do pagamento. A coluna Origem mostra de onde vem cada linha. Clique numa linha para ver a composição.</div>`;
-    let html = `<div class="rolagem"><table class="dre"><tr><th>Linha</th><th>Origem</th>${r.meses.map((m) => `<th class="num">${mesBR(m)}</th>`).join("")}<th class="num">Total</th>${av ? '<th class="num">%</th>' : ""}</tr>`;
+      + `<div class="suave peq">Vendas, reembolsos, impostos e custo pela data de fechamento dos pedidos; tarifas e bonificações pela data de cada lançamento nas faturas do Mercado Livre e do Mercado Pago; despesas do Bling pela data do pagamento. Percentuais sobre as vendas líquidas de cada mês. A coluna Origem mostra de onde vem cada linha. Clique numa linha para ver a composição.</div>`;
+    const pc = (v) => (av ? `<td class="num suave peq">${pct(v)}</td>` : "");
+    let html = `<div class="rolagem"><table class="dre"><tr><th>Linha</th><th>Origem</th>${r.meses.map((m) => `<th class="num">${mesBR(m)}</th>${av ? '<th class="num">%</th>' : ""}`).join("")}<th class="num">Total</th>${av ? '<th class="num">%</th>' : ""}</tr>`;
     for (const ln of r.linhas) {
       const temComp = ln.composicao.length > 0;
       const cls = ln.tipo === "GRUPO" ? "grupo" : ln.tipo === "TOTAL" ? "destaque" : "conta";
       html += `<tr class="${cls}" data-c="${ln.codigo}"><td class="${temComp ? "clicavel" : ""}" style="${ln.grupo ? "padding-left:22px" : ""}">${temComp ? (abertas.has(ln.codigo) ? "▾ " : "▸ ") : ""}${esc(ln.nome)}</td><td class="peq ${ln.origem === "Bling" ? "" : "suave"}">${ln.origem === "Bling" ? '<span class="badge b-aviso">Bling</span>' : esc(ln.origem || "")}</td>
-        ${ln.valores.map(celML).join("")}${celML(ln.total)}${av ? `<td class="num suave">${pct(ln.av_total)}</td>` : ""}</tr>`;
-      if (abertas.has(ln.codigo)) for (const c of ln.composicao) html += `<tr class="comp"><td style="padding-left:34px">${esc(c.descricao)}</td><td></td>${c.valores.map(celML).join("")}${celML(c.total)}${av ? "<td></td>" : ""}</tr>`;
+        ${ln.valores.map((v, i) => celML(v) + pc(ln.av[i])).join("")}${celML(ln.total)}${pc(ln.av_total)}</tr>`;
+      if (abertas.has(ln.codigo)) for (const c of ln.composicao) html += `<tr class="comp"><td style="padding-left:34px">${esc(c.descricao)}</td><td></td>${c.valores.map((v) => celML(v) + (av ? "<td></td>" : "")).join("")}${celML(c.total)}${av ? "<td></td>" : ""}</tr>`;
     }
     $("#dre").innerHTML = html + "</table></div>";
     $("#dre").classList.remove("suave");

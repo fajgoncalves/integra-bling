@@ -27,7 +27,7 @@ import rotina
 from seguranca import (hash_senha, confere_senha, assinar, verificar, cifrar, decifrar, get_config, set_config)
 import os
 
-VERSAO = "1.19.1"
+VERSAO = "1.19.2"
 COOKIE = "ib_sess"
 RAIZ = Path(__file__).parent
 app = FastAPI(title="Seller 360", version=VERSAO)
@@ -772,21 +772,22 @@ def ml_dre_xlsx(eid: int, inicio: str, fim: str, _u=Depends(usuario), s=Depends(
     d = mlanalise.dre(s, e, inicio, fim)
     wb = Workbook()
     ws = wb.active
-    ws.title = "DRE Mercado Livre"
+    ws.title = "DRE Mercado Livre"  # % sobre as vendas líquidas de cada mês
     ws.append([f"DRE Mercado Livre — {e.nome}"])
     ws["A1"].font = Font(bold=True, size=13)
     ws.append([f"{inicio[5:]}/{inicio[:4]} a {fim[5:]}/{fim[:4]}"])
     ws.append([])
-    ws.append(["Linha", "Origem"] + [f"{m[5:]}/{m[:4]}" for m in d["meses"]] + ["Total", "% vendas"])
+    ws.append(["Linha", "Origem"] + [x for m in d["meses"] for x in (f"{m[5:]}/{m[:4]}", "%")] + ["Total", "%"])
     for c in ws[4]:
         c.font = Font(bold=True, color="FFFFFF")
         c.fill = PatternFill("solid", fgColor="0F3D5E")
     for ln in d["linhas"]:
-        ws.append([("    " if ln["grupo"] else "") + ln["nome"], ln.get("origem", "")] + ln["valores"] + [ln["total"], (ln["av_total"] or 0) / 100])
+        pares = [x for v, a in zip(ln["valores"], ln["av"]) for x in (v, None if a is None else a / 100)]
+        ws.append([("    " if ln["grupo"] else "") + ln["nome"], ln.get("origem", "")] + pares
+                  + [ln["total"], None if ln["av_total"] is None else ln["av_total"] / 100])
         r = ws.max_row
-        for c in ws[r][2:]:
-            c.number_format = "#,##0.00;[Red]-#,##0.00"
-        ws.cell(r, ws.max_column).number_format = "0.0%"
+        for k, c in enumerate(ws[r][2:]):
+            c.number_format = "0.0%" if k % 2 else "#,##0.00;[Red]-#,##0.00"
         if ln["tipo"] != "CONTA":
             for c in ws[r]:
                 c.font = Font(bold=True)

@@ -362,7 +362,7 @@ def dre(s, emp: Empresa, ini, fim):
         elif tipo == "TOTAL":
             a, b = [x.strip() for x in form.split("+")]
             val[cod] = [val[a][i] + val[b][i] for i in range(len(meses))]
-    base = val["RB"]
+    base = val["VL"]  # análise vertical sobre as vendas líquidas
     linhas = []
     for cod, nome, tipo, form in LINHAS:
         vs = [round(x, 2) for x in val[cod]]
