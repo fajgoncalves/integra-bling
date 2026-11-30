@@ -63,6 +63,30 @@ def _bling_agora():  # 1.19.0: atualiza o Bling desde set/2026 para as despesas 
             print(f"[BLING] empresa {eid} erro {ex}", flush=True)
 
 
+def _diag_pagar():  # DIAG temporário (30/11): contas a pagar em aberto no Bling
+    import time as _t
+    _t.sleep(10)
+    try:
+        cli = bling.Cliente(1)
+        for sit in ("1", "3"):
+            tot, n, ex = 0.0, 0, []
+            for pg in range(1, 40):
+                r = cli.get("/contas/pagar", {"pagina": pg, "limite": 100, "situacoes[]": sit})
+                d = r.get("data") or []
+                for x in d:
+                    n += 1
+                    tot += float(x.get("valor") or 0)
+                    if len(ex) < 3:
+                        ex.append(x)
+                if len(d) < 100:
+                    break
+            print(f"[DIAG] situacao={sit} n={n} total={tot:.2f}", flush=True)
+            for x in ex:
+                print(f"[DIAG] ex {json.dumps(x, ensure_ascii=False)[:600]}", flush=True)
+    except Exception as ex:  # noqa: BLE001
+        print(f"[DIAG] erro {ex}", flush=True)
+
+
 @app.on_event("startup")
 def iniciar():
     db.criar_tabelas()
@@ -115,6 +139,8 @@ def iniciar():
             for p in s.scalars(select(Produto).where(Produto.custo.is_not(None))).all():
                 s.add(ProdutoCusto(produto_id=p.id, mes_inicio="2000-01", custo=p.custo, criado_por=p.custo_por or "migração"))
             set_config(s, "migracao_custo_vigencia", "1")
+        if os.environ.get("INTEGRA_SEM_THREADS") != "1":
+            threading.Thread(target=_diag_pagar, daemon=True).start()
         if get_config(s, "migracao_1190_bling") != "1":
             set_config(s, "migracao_1190_bling", "1")
             s.commit()
