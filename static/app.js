@@ -1045,7 +1045,7 @@ async function mlDre(e) {
   const desenhar = () => {
     const av = $("#av").checked;
     $("#dre-avisos").innerHTML = r.avisos.map((a) => `<div class="aviso">${esc(a)}</div>`).join("")
-      + `<div class="suave peq">Vendas, reembolsos, impostos e custo pela data de fechamento dos pedidos; tarifas e bonificações pela data de cada lançamento nas faturas do Mercado Livre e do Mercado Pago; despesas do Bling pela data do pagamento. Percentuais sobre as vendas líquidas de cada mês. A coluna Origem mostra de onde vem cada linha. Clique numa linha para ver a composição.</div>`;
+      + `<div class="suave peq">Vendas, reembolsos, impostos e custo pela data de fechamento dos pedidos; tarifas e bonificações pela data de cada lançamento nas faturas do Mercado Livre e do Mercado Pago; despesas do Bling pela data do pagamento. Percentuais sobre as vendas líquidas de cada mês (reembolsos e cancelamentos: sobre as vendas brutas). A coluna Origem mostra de onde vem cada linha. Clique numa linha para ver a composição.</div>`;
     const pc = (v) => (av ? `<td class="num suave peq">${pct(v)}</td>` : "");
     let html = `<div class="rolagem"><table class="dre"><tr><th>Linha</th><th>Origem</th>${r.meses.map((m) => `<th class="num">${mesBR(m)}</th>${av ? '<th class="num">%</th>' : ""}`).join("")}<th class="num">Total</th>${av ? '<th class="num">%</th>' : ""}</tr>`;
     for (const ln of r.linhas) {

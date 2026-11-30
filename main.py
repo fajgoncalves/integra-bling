@@ -27,7 +27,7 @@ import rotina
 from seguranca import (hash_senha, confere_senha, assinar, verificar, cifrar, decifrar, get_config, set_config)
 import os
 
-VERSAO = "1.19.4"
+VERSAO = "1.19.5"
 COOKIE = "ib_sess"
 RAIZ = Path(__file__).parent
 from fastapi.middleware.gzip import GZipMiddleware  # noqa: E402
