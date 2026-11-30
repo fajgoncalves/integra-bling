@@ -17,6 +17,7 @@ import db
 from db import (SessionLocal, Usuario, Empresa, ModeloDRE, LinhaDRE, ContaOrigem, Movimento, DominioValor, DominioItem, Produto, ProdutoCusto, Job,
                 MLVenda, MLItem, MLTarifa, MLCusto, MLNota, RotinaExec, RotinaFalha, Auditoria, agora, PERFIS, TIPOS_LINHA)
 import bling
+import posicao
 import dominio
 import dre
 import fluxo
@@ -27,7 +28,7 @@ import rotina
 from seguranca import (hash_senha, confere_senha, assinar, verificar, cifrar, decifrar, get_config, set_config)
 import os
 
-VERSAO = "1.19.5"
+VERSAO = "1.20.0"
 COOKIE = "ib_sess"
 RAIZ = Path(__file__).parent
 from fastapi.middleware.gzip import GZipMiddleware  # noqa: E402
@@ -61,41 +62,6 @@ def _bling_agora():  # 1.19.0: atualiza o Bling desde set/2026 para as despesas 
             print(f"[BLING] empresa {eid} atualizada", flush=True)
         except Exception as ex:  # noqa: BLE001
             print(f"[BLING] empresa {eid} erro {ex}", flush=True)
-
-
-def _diag_pagar():  # DIAG temporário (30/11): contas a pagar — filtros e detalhe
-    import time as _t
-    _t.sleep(10)
-    cli = bling.Cliente(1)
-
-    def conta(params):
-        n, tot, ids = 0, 0.0, []
-        for pg in range(1, 60):
-            d = (cli.get("/contas/pagar", {"pagina": pg, "limite": 100, **params}) or {}).get("data") or []
-            n += len(d)
-            tot += sum(float(x.get("valor") or 0) for x in d)
-            ids += [x["id"] for x in d]
-            if len(d) < 100:
-                break
-        return n, round(tot, 2), ids
-    for nome, prm in (("aberto", {"situacoes[]": "1"}),
-                      ("aberto_emissao_ate_3010", {"situacoes[]": "1", "dataEmissaoFinal": "2026-10-30", "dataEmissaoInicial": "2020-01-01"}),
-                      ("aberto_tipofiltro_E", {"situacoes[]": "1", "tipoFiltroData": "E", "dataInicial": "2020-01-01", "dataFinal": "2026-10-30"}),
-                      ("pago_pag_nov", {"situacoes[]": "2", "dataPagamentoInicial": "2026-11-01", "dataPagamentoFinal": "2026-11-30"}),
-                      ("pago_tipofiltro_P_nov", {"situacoes[]": "2", "tipoFiltroData": "P", "dataInicial": "2026-11-01", "dataFinal": "2026-11-30"}),
-                      ("pago_todos", {"situacoes[]": "2"}),
-                      ("parcial", {"situacoes[]": "3"})):
-        try:
-            n, tot, ids = conta(prm)
-            print(f"[DIAG] {nome} n={n} total={tot} ids={ids[:2]}", flush=True)
-            if nome in ("aberto", "pago_tipofiltro_P_nov", "pago_pag_nov") and ids:
-                dd = cli.get(f"/contas/pagar/{ids[0]}")
-                print(f"[DIAG] det {nome} {json.dumps(dd, ensure_ascii=False)[:1500]}", flush=True)
-                for b in ((dd.get("data") or {}).get("borderos") or [])[:1]:
-                    bb = cli.get(f"/borderos/{b}")
-                    print(f"[DIAG] bordero {json.dumps(bb, ensure_ascii=False)[:800]}", flush=True)
-        except Exception as ex:  # noqa: BLE001
-            print(f"[DIAG] {nome} erro {ex}", flush=True)
 
 
 @app.on_event("startup")
@@ -150,8 +116,22 @@ def iniciar():
             for p in s.scalars(select(Produto).where(Produto.custo.is_not(None))).all():
                 s.add(ProdutoCusto(produto_id=p.id, mes_inicio="2000-01", custo=p.custo, criado_por=p.custo_por or "migração"))
             set_config(s, "migracao_custo_vigencia", "1")
-        if os.environ.get("INTEGRA_SEM_THREADS") != "1":
-            threading.Thread(target=_diag_pagar, daemon=True).start()
+        if get_config(s, "migracao_1200_pagar") != "1":  # 1.20.0: 1ª leitura das contas a pagar (posição financeira)
+            set_config(s, "migracao_1200_pagar", "1")
+            s.commit()
+            if os.environ.get("INTEGRA_SEM_THREADS") != "1":
+                def _pagar_agora():
+                    import time as _t
+                    _t.sleep(15)
+                    with SessionLocal() as s2:
+                        ids = [x.id for x in s2.scalars(select(Empresa).where(Empresa.bling_refresh != "")).all()]
+                    for eid in ids:
+                        try:
+                            rotina.bling_pagar(eid)()
+                            print(f"[PAGAR] empresa {eid} ok", flush=True)
+                        except Exception as ex:  # noqa: BLE001
+                            print(f"[PAGAR] empresa {eid} erro {ex}", flush=True)
+                threading.Thread(target=_pagar_agora, daemon=True).start()
         if get_config(s, "migracao_1190_bling") != "1":
             set_config(s, "migracao_1190_bling", "1")
             s.commit()
@@ -654,6 +634,64 @@ async def bling_sincronizar(eid: int, request: Request, u=Depends(usuario), s=De
     if (dt.date.fromisoformat(fim) - dt.date.fromisoformat(ini)).days > 800:
         raise HTTPException(400, "Período máximo de 2 anos por vez.")
     return _iniciar_job(s, e, "bling_sync", {"inicio": ini, "fim": fim}, u, bling.sincronizar)
+
+
+# ------------------------------------------------------------------ posição financeira
+def _data_pos(v):
+    try:
+        return dt.date.fromisoformat(v) if v else agora().date()
+    except ValueError:
+        raise HTTPException(400, "Data inválida (use AAAA-MM-DD).") from None
+
+
+@app.get("/api/empresas/{eid}/posicao")
+def posicao_get(eid: int, data: str = "", _u=Depends(usuario), s=Depends(get_db)):
+    e = s.get(Empresa, eid) or _404()
+    return posicao.calcular(s, e, _data_pos(data))
+
+
+@app.put("/api/empresas/{eid}/posicao/config")
+async def posicao_config(eid: int, request: Request, u=Depends(usuario), s=Depends(get_db)):
+    """{data, estoque}: valor do estoque naquela data; {fora: [ids]}: contas (ou "MP") que não entram na soma."""
+    e = s.get(Empresa, eid) or _404()
+    b = await request.json()
+    c = posicao.cfg(e)
+    if "estoque" in b:
+        d = _data_pos(b.get("data")).isoformat()
+        est = c.setdefault("estoque", {})
+        if b["estoque"] in (None, ""):
+            est.pop(d, None)
+        else:
+            est[d] = _num_br(b["estoque"])
+    if isinstance(b.get("fora"), list):
+        c["fora"] = [str(x) for x in b["fora"]][:200]
+    e.posicao_cfg = json.dumps(c)
+    audit(s, u.email, "POSICAO_CONFIG", f"{e.id} {e.nome} {json.dumps(b)[:300]}")
+    s.commit()
+    return {"ok": True}
+
+
+@app.post("/api/empresas/{eid}/bling/pagar")
+def bling_pagar(eid: int, u=Depends(usuario), s=Depends(get_db)):
+    e = s.get(Empresa, eid) or _404()
+    if not e.bling_refresh:
+        raise HTTPException(400, "Conecte a empresa ao Bling primeiro.")
+    return _iniciar_job(s, e, "bling_pagar", {}, u, bling.sincronizar_pagar)
+
+
+@app.get("/api/empresas/{eid}/posicao.xlsx")
+def posicao_xlsx(eid: int, data: str = "", _u=Depends(usuario), s=Depends(get_db)):
+    e = s.get(Empresa, eid) or _404()
+    p = posicao.calcular(s, e, _data_pos(data))
+    t = p["totais"]
+    linhas = [["Mercado Pago (extrato)", "", "", "", "", "", p["mercado_pago"]["saldo"] if p["mercado_pago"]["entra"] else None]]
+    linhas += [[f"Caixa e Bancos — {x['nome']}", "", "", "", "", "", x["saldo"] if x["entra"] else None] for x in p["contas"]]
+    linhas += [["Estoque (informado)", "", "", "", "", "", t["estoque"]], ["(=) Disponível + estoque", "", "", "", "", "", t["disponivel"]], []]
+    linhas += [[f"A pagar — {x['fornecedor']}", x["documento"], x["historico"], x["categoria"], x["vencimento"] or "", x["situacao"], -x["valor"]]
+               for x in p["pagar"]]
+    linhas += [["(-) Contas a pagar em aberto", "", "", "", "", "", -t["contas_pagar"]], ["(=) Posição financeira", "", "", "", "", "", t["posicao"]]]
+    cab = ["Item", "Documento", "Histórico", "Categoria", "Vencimento", "Situação", "Valor"]
+    return _tabela_xlsx(f"Posicao_financeira_{p['data']}.xlsx", f"Posição {p['data']}", cab, linhas, {6: MOEDA})
 
 
 # ------------------------------------------------------------------ Mercado Livre

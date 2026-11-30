@@ -155,7 +155,7 @@ async function telaEmpresas() {
 
 function statusJob(j) {
   const cls = { OK: "b-ok", ERRO: "b-erro", EXECUTANDO: "b-aviso", PENDENTE: "b-aviso" }[j.status] || "";
-  const nome = { bling_sync: "Bling", dominio_importar: "Domínio", ml_sync: "Mercado Livre", ml_extrato: "Extrato Mercado Pago" }[j.tipo] || j.tipo;
+  const nome = { bling_sync: "Bling", dominio_importar: "Domínio", ml_sync: "Mercado Livre", ml_extrato: "Extrato Mercado Pago", bling_pagar: "Contas a pagar (Bling)" }[j.tipo] || j.tipo;
   const st = { OK: "concluído", ERRO: "erro", EXECUTANDO: "em andamento", PENDENTE: "na fila" }[j.status] || j.status;
   return `<span class="badge ${cls}">${nome}: ${st}</span>`;
 }
@@ -956,7 +956,7 @@ async function telaMLEmpresas() {
 async function telaML(id, aba = "vendas", params) {
   clearInterval(pollJobs);
   const e = await api(`/api/empresas/${id}`);
-  const abas = [["vendas", "Vendas por pedido"], ["extrato", "Extrato"], ["fora", "Fora das vendas"], ["auditoria", "Auditoria"], ["dre", "DRE Mercado Livre"], ["produtos", "Margem por produto"], ["custos", "Custos"], ["tarifas", "Tarifas"], ["conexao", "Conexão e dados"]];
+  const abas = [["vendas", "Vendas por pedido"], ["extrato", "Extrato"], ["fora", "Fora das vendas"], ["auditoria", "Auditoria"], ["dre", "DRE Mercado Livre"], ["posicao", "Posição financeira"], ["produtos", "Margem por produto"], ["custos", "Custos"], ["tarifas", "Tarifas"], ["conexao", "Conexão e dados"]];
   casca("ml", `<div class="topo"><div><a href="#/ml" class="peq">← Mercado Livre</a><h1>${esc(e.nome)} <span class="badge b-ml" style="vertical-align:middle">Mercado Livre</span></h1>
       <div class="suave">${e.ml_conectado ? `Conta ${esc(e.ml_apelido || "")}` : "Não conectada"} · impostos sobre vendas: ${brl4(e.ml_imposto_aliq).replace(/,?0+$/, "") || "0"}% · ${e.ml_sync_em ? `dados de ${esc(e.ml_sync_periodo)}` : "nada lido ainda"}</div></div>
       <button class="btn" id="ml-cfg">Configurar</button></div>
@@ -1000,6 +1000,7 @@ async function telaML(id, aba = "vendas", params) {
   if (aba === "custos") return mlCustos(e);
   if (aba === "tarifas") return mlTarifas(e);
   if (aba === "dre") return mlDre(e);
+  if (aba === "posicao") return mlPosicao(e);
   return mlPainel(e);
 }
 
@@ -1030,6 +1031,76 @@ function mlConexao(e) {
     toast("Atualização do Mercado Livre iniciada."); carregarJobs(e.id);
   }, ev.target);
   carregarJobs(e.id);
+}
+
+async function mlPosicao(e) {
+  const hoje = new Date().toISOString().slice(0, 10);
+  let data = hoje;
+  try { data = localStorage.getItem("ib_posicao") || hoje; } catch (_) { /* */ }
+  $("#aba").innerHTML = `<div class="card"><div class="linha entre" style="align-items:flex-end">
+      <label>Posição em <input type="date" id="p-data" value="${data}" max="${hoje}"></label>
+      <div class="linha"><button class="btn" id="p-pagar" ${e.bling_conectado ? "" : "disabled"}>Atualizar contas a pagar do Bling</button><button class="btn" id="p-xls">Baixar Excel</button></div></div>
+    <div id="p-avisos" style="margin-top:12px"></div><div id="p-res" class="suave" style="margin-top:8px">Carregando...</div></div>
+    <div class="card"><h2>Atividades</h2><div id="jobs" class="suave">Carregando...</div></div>`;
+  let r = null;
+  const carregar = async () => {
+    data = $("#p-data").value || hoje;
+    try { localStorage.setItem("ib_posicao", data); } catch (_) { /* */ }
+    r = await api(`/api/empresas/${e.id}/posicao?data=${data}`); desenhar();
+  };
+  const salvarFora = async () => {
+    const fora = $$("#p-res input.p-entra").filter((c) => !c.checked).map((c) => c.dataset.id);
+    await api(`/api/empresas/${e.id}/posicao/config`, { method: "PUT", body: { fora } });
+    await carregar();
+  };
+  const desenhar = () => {
+    const t = r.totais, mp = r.mercado_pago;
+    $("#p-avisos").innerHTML = r.avisos.map((a) => `<div class="aviso">${esc(a)}</div>`).join("");
+    const linha = (id, nome, v, entra, extra = "") => `<tr><td><label class="chk"><input type="checkbox" class="p-entra" data-id="${esc(id)}" ${entra ? "checked" : ""}> ${esc(nome)}</label>${extra}</td>
+      <td class="num ${v < 0 ? "neg" : ""} ${entra ? "" : "suave"}">${v == null ? "—" : brl(v)}</td></tr>`;
+    $("#p-res").innerHTML = `
+      <div class="kpi"><div>Mercado Pago<b>R$ ${brl(t.mercado_pago)}</b></div><div>Caixa e Bancos (Bling)<b class="${t.caixa_bancos < 0 ? "neg" : ""}">R$ ${brl(t.caixa_bancos)}</b></div>
+        <div>Estoque<b>R$ ${brl(t.estoque)}</b></div><div>Contas a pagar em aberto<b class="neg">R$ ${brl(-t.contas_pagar)}</b></div>
+        <div>Posição financeira<b class="${t.posicao < 0 ? "neg" : "pos"}">R$ ${brl(t.posicao)}</b></div></div>
+      <div class="grade2" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:18px;margin-top:14px">
+        <div><h3>Saldos em ${dataBR(r.data)}</h3><table>
+          ${linha("MP", "Mercado Pago (extrato)", mp.saldo, mp.entra, mp.em ? `<div class="suave peq" style="margin-left:24px">saldo após o movimento de ${dataHora(mp.em)}</div>` : "")}
+          ${r.contas.map((c) => linha(c.id, c.nome, c.saldo, c.entra, '<span class="badge b-aviso" style="margin-left:6px">Bling</span>')).join("")}
+          <tr class="destaque"><td><b>Disponível</b></td><td class="num"><b>${brl(t.caixa_bancos + t.mercado_pago)}</b></td></tr></table>
+          <div class="suave peq" style="margin-top:6px">Desmarque as contas que não devem entrar na soma (ex.: a conta do Mercado Pago no Bling, se já usa o saldo do extrato).</div>
+          <h3 style="margin-top:16px">Estoque em ${dataBR(r.data)}</h3>
+          <div class="linha"><input id="p-est" placeholder="0,00" value="${r.estoque == null ? "" : brl(r.estoque)}" style="max-width:180px"><button class="btn" id="p-est-ok">Salvar estoque</button></div>
+          <div class="suave peq" style="margin-top:6px">Valor do estoque nesta data (a custo). Fica guardado para esta data.</div>
+          <h3 style="margin-top:16px">Resumo</h3><table>
+          <tr><td>Caixa e Bancos (Bling)</td><td class="num">${brl(t.caixa_bancos)}</td></tr>
+          <tr><td>(+) Mercado Pago</td><td class="num">${brl(t.mercado_pago)}</td></tr>
+          <tr><td>(+) Estoque</td><td class="num">${brl(t.estoque)}</td></tr>
+          <tr><td>(−) Contas a pagar em aberto</td><td class="num neg">${brl(-t.contas_pagar)}</td></tr>
+          <tr class="destaque"><td><b>(=) Posição financeira</b></td><td class="num ${t.posicao < 0 ? "neg" : ""}"><b>${brl(t.posicao)}</b></td></tr></table>
+          <div class="peq" style="margin-top:6px">${t.posicao < 0 ? '<span class="badge b-erro">Negativa</span> o que você tem em caixa, bancos e estoque não cobre as contas em aberto.' : '<span class="badge b-ok">Positiva</span> caixa, bancos e estoque cobrem as contas em aberto.'}${t.vencidas ? ` · Vencidas na data: R$ ${brl(t.vencidas)}.` : ""}</div></div>
+        <div><h3>Contas a pagar em aberto em ${dataBR(r.data)} (${r.pagar.length})</h3>
+          <div class="suave peq">Emitidas até a data e ainda não pagas nela (inclui as pagas depois). ${r.pagar_lido_ate ? `Bling lido até ${dataBR(r.pagar_lido_ate)}.` : ""}</div>
+          <input id="p-q" placeholder="Fornecedor, documento, histórico..." style="width:100%;margin:6px 0">
+          <div class="rolagem" style="max-height:58vh"><table id="p-tab"><tr><th>Vencimento</th><th>Fornecedor</th><th>Documento / histórico</th><th>Categoria</th><th class="num">Valor</th></tr>
+          ${r.pagar.map((p) => `<tr data-q="${esc(`${p.fornecedor} ${p.documento} ${p.historico} ${p.categoria}`.toLowerCase())}"><td class="${p.vencida ? "neg" : ""}">${p.vencimento ? dataBR(p.vencimento) : "—"}${p.vencida ? '<div class="peq">vencida</div>' : ""}</td>
+            <td class="peq">${esc(p.fornecedor)}</td><td class="peq">${esc(p.documento)}<div class="suave">${esc(p.historico)}</div></td><td class="peq suave">${esc(p.categoria)}</td>
+            <td class="num">${brl(p.valor)}<div class="suave peq">${esc(p.situacao)}</div></td></tr>`).join("") || '<tr><td colspan="5" class="vazio">Nenhuma conta em aberto.</td></tr>'}</table></div></div></div>`;
+    $("#p-res").classList.remove("suave");
+    $$("#p-res input.p-entra").forEach((c) => c.onchange = () => tentar(salvarFora));
+    $("#p-est-ok").onclick = (ev) => tentar(async () => {
+      await api(`/api/empresas/${e.id}/posicao/config`, { method: "PUT", body: { data: r.data, estoque: $("#p-est").value } });
+      toast("Estoque salvo."); await carregar();
+    }, ev.target);
+    $("#p-q").oninput = () => { const q = $("#p-q").value.toLowerCase(); $$("#p-tab tr[data-q]").forEach((tr) => { tr.style.display = tr.dataset.q.includes(q) ? "" : "none"; }); };
+  };
+  $("#p-data").onchange = () => tentar(carregar);
+  $("#p-pagar").onclick = (ev) => tentar(async () => {
+    await api(`/api/empresas/${e.id}/bling/pagar`, { method: "POST" });
+    toast("Leitura das contas a pagar iniciada. Ao terminar, recarregue a posição."); carregarJobs(e.id);
+  }, ev.target);
+  $("#p-xls").onclick = () => { location.href = `/api/empresas/${e.id}/posicao.xlsx?data=${$("#p-data").value}`; };
+  carregarJobs(e.id);
+  await tentar(carregar);
 }
 
 const celML = (v) => `<td class="num ${v < 0 ? "neg" : ""}">${v ? brl(v) : '<span class="suave">–</span>'}</td>`;

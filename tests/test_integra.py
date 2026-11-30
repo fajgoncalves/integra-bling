@@ -846,3 +846,61 @@ def test_codigos_e_paginacao_do_faturamento():
     lst, ok = mlivre.cobrancas(Falso(), "2026-10", 1, avisos=[])
     assert ok and len(lst) == 2500 and len({c.detail_id for c in lst}) == 2500
 
+
+
+def test_posicao_financeira():
+    import datetime as _dt
+    import posicao
+    from db import Empresa, ContaPagar, Movimento, ContaFinanceira, MLExtrato
+
+    class Falso:  # Bling: conta 1 em aberto; conta 2 paga em 05/12; conta 3 paga em 20/11; conta 4 emitida depois
+        def paginas(self, caminho, params=None, limite=100):
+            if params.get("situacoes[]") == "1":
+                return iter([{"id": 1, "situacao": 1, "valor": 100, "saldo": 100, "vencimento": "2026-12-10", "contato": {"id": 9}},
+                             {"id": 4, "situacao": 1, "valor": 50, "saldo": 50, "vencimento": "2026-12-20", "contato": {"id": 9}}])
+            if params.get("situacoes[]") == "2":
+                dia = params["dataPagamentoInicial"]
+                if dia == "2026-12-05":
+                    return iter([{"id": 2, "situacao": 2, "valor": 200, "vencimento": "2026-12-01", "contato": {"id": 9}}])
+                if dia == "2026-11-20":
+                    return iter([{"id": 3, "situacao": 2, "valor": 300, "vencimento": "2026-11-20", "contato": {"id": 9}}])
+            return iter([])
+
+        def get(self, caminho, params=None):
+            if caminho.startswith("/contatos/"):
+                return {"data": {"nome": "Fornecedor X"}}
+            i = int(caminho.rsplit("/", 1)[1])
+            emi = {1: "2026-11-01", 2: "2026-11-10", 3: "2026-11-05", 4: "2026-12-02"}[i]
+            return {"data": {"dataEmissao": emi, "numeroDocumento": f"NF{i}", "historico": f"h{i}", "categoria": {"id": 0}, "contato": {"id": 9}}}
+
+    with TestClient(main.app):
+        with SessionLocal() as s:
+            e = Empresa(nome="Posição", cnpj="99888777000166")
+            s.add(e)
+            s.commit()
+            eid = e.id
+            j = Job(empresa_id=eid, tipo="bling_pagar", parametros="{}")
+            s.add(j)
+            s.add(ContaFinanceira(empresa_id=eid, id_externo=7, descricao="Banco Inter", ordem=1))
+            s.add(Movimento(empresa_id=eid, id_externo=1, data=_dt.date(2026, 11, 2), deb_cred="C", valor=1000, conta_id=7))
+            s.add(Movimento(empresa_id=eid, id_externo=2, data=_dt.date(2026, 12, 3), deb_cred="D", valor=400, conta_id=7))
+            s.add(MLExtrato(empresa_id=eid, data=_dt.datetime(2026, 11, 29, 10), descricao="payment", credito=10, debito=0, saldo=555.5))
+            s.commit()
+            jid = j.id
+        bling.sincronizar_pagar(jid, Falso(), hoje=_dt.date(2026, 12, 6))
+        with SessionLocal() as s:
+            assert s.get(Job, jid).status == "OK", s.get(Job, jid).mensagem
+            e = s.get(Empresa, eid)
+            e.posicao_cfg = json.dumps({"estoque": {"2026-11-30": 250}})
+            s.commit()
+            p = posicao.calcular(s, e, _dt.date(2026, 11, 30))
+            # em 30/11: conta 1 (aberta) e conta 2 (paga só em 05/12); a 3 foi paga antes e a 4 foi emitida depois
+            assert sorted(x["id"] for x in p["pagar"]) == [1, 2] and p["totais"]["contas_pagar"] == 300
+            assert p["pagar"][0]["fornecedor"] == "Fornecedor X"
+            assert p["totais"]["caixa_bancos"] == 1000 and p["totais"]["mercado_pago"] == 555.5 and p["totais"]["estoque"] == 250
+            assert p["totais"]["posicao"] == round(1000 + 555.5 + 250 - 300, 2)
+            e.posicao_cfg = json.dumps({"fora": ["MP"]})
+            s.commit()
+            p = posicao.calcular(s, e, _dt.date(2026, 12, 6))
+            assert p["totais"]["mercado_pago"] == 0 and p["totais"]["caixa_bancos"] == 600 and p["totais"]["contas_pagar"] == 150
+            assert s.query(ContaPagar).filter_by(empresa_id=eid).count() == 4

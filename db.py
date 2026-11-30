@@ -126,6 +126,7 @@ class Empresa(Base):
     ml_imposto_aliq: Mapped[float] = mapped_column(Numeric(7, 4), default=0)  # % de impostos sobre vendas (DRE do ML)
     ml_regras: Mapped[str] = mapped_column(Text, default="")  # JSON: comissão acordada por tipo de anúncio etc. (auditoria)
     ml_bling: Mapped[str] = mapped_column(Text, default="")  # JSON {codigo_categoria_bling: linha da DRE do ML}
+    posicao_cfg: Mapped[str] = mapped_column(Text, default="")  # JSON posição financeira: estoque por data, contas fora da soma
     rotina_ativa: Mapped[bool] = mapped_column(Boolean, default=True)  # entra na rotina automática diária
     rotina_estado: Mapped[str] = mapped_column(Text, default="")  # JSON: meses/extrato/Domínio já importados
     dominio_sync_em: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
@@ -177,6 +178,29 @@ class Movimento(Base):
     def assinado(self) -> float:
         """Entrada positiva, saída negativa."""
         return float(self.valor or 0) * (1 if self.deb_cred == "C" else -1)
+
+
+class ContaPagar(Base):
+    """Conta a pagar do Bling (fotografia para a posição financeira). data_pagamento vem do filtro por dia de pagamento;
+    situacao: 1 em aberto, 2 paga, 3 paga em parte, X sumiu da lista de abertas (cancelada/excluída)."""
+    __tablename__ = "contas_pagar"
+    __table_args__ = (UniqueConstraint("empresa_id", "id_externo"), Index("ix_cp_emp_sit", "empresa_id", "situacao"))
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    empresa_id: Mapped[int] = mapped_column(ForeignKey("empresas.id", ondelete="CASCADE"), index=True)
+    id_externo: Mapped[int] = mapped_column(BigInteger)
+    situacao: Mapped[str] = mapped_column(String(2), default="1")
+    valor: Mapped[float] = mapped_column(Numeric(15, 2), default=0)
+    saldo: Mapped[float] = mapped_column(Numeric(15, 2), default=0)
+    vencimento: Mapped[dt.date | None] = mapped_column(Date, nullable=True)
+    emissao: Mapped[dt.date | None] = mapped_column(Date, nullable=True)
+    data_pagamento: Mapped[dt.date | None] = mapped_column(Date, nullable=True)
+    documento: Mapped[str] = mapped_column(String(80), default="")
+    historico: Mapped[str] = mapped_column(Text, default="")
+    categoria_codigo: Mapped[str] = mapped_column(String(40), default="")
+    contato_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    contato: Mapped[str] = mapped_column(String(200), default="")
+    detalhado: Mapped[bool] = mapped_column(Boolean, default=False)
+    atualizado_em: Mapped[dt.datetime] = mapped_column(DateTime, default=agora)
 
 
 class ContaFinanceira(Base):
@@ -481,7 +505,7 @@ def criar_tabelas():
                           ("ml_user_id", "BIGINT"), ("ml_apelido", "VARCHAR(120) DEFAULT ''"),
                           ("ml_conectado_em", "TIMESTAMP"), ("ml_sync_em", "TIMESTAMP"),
                           ("ml_sync_periodo", "VARCHAR(30) DEFAULT ''"),
-                          ("ml_imposto_aliq", "NUMERIC(7,4) DEFAULT 0"), ("ml_regras", "TEXT DEFAULT ''"), ("ml_bling", "TEXT DEFAULT ''"),
+                          ("ml_imposto_aliq", "NUMERIC(7,4) DEFAULT 0"), ("ml_regras", "TEXT DEFAULT ''"), ("ml_bling", "TEXT DEFAULT ''"), ("posicao_cfg", "TEXT DEFAULT ''"),
                           ("rotina_ativa", "BOOLEAN DEFAULT TRUE"), ("rotina_estado", "TEXT DEFAULT ''")],
              "ml_vendas": [("frete", "NUMERIC(15,2)"), ("pagamentos", "VARCHAR(300) DEFAULT ''")],
              "ml_itens": [("categoria", "VARCHAR(30) DEFAULT ''")],

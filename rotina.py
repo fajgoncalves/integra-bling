@@ -183,6 +183,13 @@ def bling_periodo(eid, d1, d2):
     return fazer
 
 
+def bling_pagar(eid):
+    def fazer():
+        jid = _job(eid, "bling_pagar", {})
+        _rodar_job(bling.sincronizar_pagar, jid)
+    return fazer
+
+
 def conferir_pedidos(eid, mes, cli=None):
     """Confere pedido a pedido: os ids que a busca do ML devolve no mês × os gravados. Os que faltarem são buscados um a um.
     Devolve (faltavam, ainda_faltam, total_da_busca, devolvidos_pela_busca)."""
@@ -325,6 +332,9 @@ def executar(origem="agendada", hoje=None):
                     _salvar_estado(eid, lambda x: x.update({"bling_ok": hoje.isoformat()}))
                 falhas += 0 if ok else 1
                 linha.append(f"Bling {d1b.strftime('%d/%m')} a {hoje.strftime('%d/%m')}: {'ok' if ok else 'falhou'}")
+                ok = tentar(eid, "BLING_PAGAR", bling_pagar(eid), rid)
+                falhas += 0 if ok else 1
+                linha.append(f"contas a pagar: {'ok' if ok else 'falhou'}")
             if tem_dom:
                 pend = [m for m in meses if m not in st["dominio_meses"]]
                 ini_d = pend[0] if pend else meses[max(0, len(meses) - 2)]

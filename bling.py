@@ -10,7 +10,7 @@ import threading
 import httpx
 from sqlalchemy import select
 
-from db import SessionLocal, Empresa, ContaOrigem, Movimento, ContaFinanceira, Job, agora
+from db import SessionLocal, Empresa, ContaOrigem, Movimento, ContaFinanceira, ContaPagar, Job, agora
 from sqlalchemy import delete
 from seguranca import cifrar, decifrar, get_config
 
@@ -383,3 +383,133 @@ def nota_por_chave(empresa_id: int, chave: str, numero: str, data, http=None):
         except httpx.HTTPError:
             pass
     return xml, danfe
+
+
+# ------------------------------------------------------------------ contas a pagar (posição financeira)
+PAGAR_DESDE = dt.date(2026, 9, 1)  # dias de pagamento lidos a partir daqui (posições financeiras a partir de set/2026)
+
+
+def _num(v):
+    try:
+        return round(float(v or 0), 2)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def sincronizar_pagar(job_id: int, cli: Cliente | None = None, hoje: dt.date | None = None):
+    """Job: contas a pagar do Bling. Lê as abertas (todas) e, dia a dia, as pagas em cada dia desde a última leitura
+    — assim a posição de uma data passada mostra em aberto o que só foi pago depois dela."""
+    from seguranca import set_config
+    with SessionLocal() as s:
+        job = s.get(Job, job_id)
+        emp_id = job.empresa_id
+        job.status, job.mensagem = "EXECUTANDO", "Lendo as contas a pagar em aberto no Bling..."
+        s.commit()
+    cli = cli or Cliente(emp_id)
+    hoje = hoje or agora().date()
+
+    def andamento(msg, prog=None, total=None):
+        with SessionLocal() as s2:
+            j = s2.get(Job, job_id)
+            j.mensagem = msg
+            if prog is not None:
+                j.progresso = prog
+            if total is not None:
+                j.total = total
+            s2.commit()
+
+    try:
+        abertas = {}
+        for sit in ("1", "3"):
+            for it in cli.paginas("/contas/pagar", {"situacoes[]": sit}):
+                abertas[int(it["id"])] = it
+        with SessionLocal() as s:
+            chave = f"pagar_lido_ate_{emp_id}"
+            ult = get_config(s, chave)
+        d = max(PAGAR_DESDE, dt.date.fromisoformat(ult) - dt.timedelta(days=5)) if ult else PAGAR_DESDE
+        pagas = {}
+        dias = (hoje - d).days + 1
+        n = 0
+        while d <= hoje:
+            n += 1
+            if n % 10 == 0:
+                andamento(f"{len(abertas)} em aberto. Lendo as contas pagas dia a dia ({d.strftime('%d/%m/%Y')})...", n, dias)
+            for it in cli.paginas("/contas/pagar", {"situacoes[]": "2", "dataPagamentoInicial": d.isoformat(),
+                                                   "dataPagamentoFinal": d.isoformat()}):
+                pagas[int(it["id"])] = (it, d)
+            d += dt.timedelta(days=1)
+        with SessionLocal() as s:
+            exist = {c.id_externo: c for c in s.scalars(select(ContaPagar).where(ContaPagar.empresa_id == emp_id)).all()}
+
+            def reg(i):
+                c = exist.get(i)
+                if not c:
+                    c = ContaPagar(empresa_id=emp_id, id_externo=i)
+                    s.add(c)
+                    exist[i] = c
+                return c
+            for i, it in abertas.items():
+                c = reg(i)
+                c.situacao = str(it.get("situacao") or "1")[:2]
+                c.valor = _num(it.get("valor"))
+                c.saldo = _num(it.get("saldo")) if it.get("saldo") is not None else c.valor
+                c.vencimento = _data(it.get("vencimento")) or c.vencimento
+                c.contato_id = int((it.get("contato") or {}).get("id") or 0) or c.contato_id
+                c.data_pagamento = None
+                c.atualizado_em = agora()
+            for i, (it, dia) in pagas.items():
+                if i in abertas:
+                    continue
+                c = reg(i)
+                c.situacao = "2"
+                c.valor = _num(it.get("valor"))
+                c.saldo = 0
+                c.vencimento = _data(it.get("vencimento")) or c.vencimento
+                c.contato_id = int((it.get("contato") or {}).get("id") or 0) or c.contato_id
+                c.data_pagamento = dia
+                c.atualizado_em = agora()
+            sumiram = 0
+            for i, c in exist.items():  # estava em aberto e não está mais (nem apareceu paga): cancelada/excluída
+                if c.situacao in ("1", "3") and i not in abertas and i not in pagas:
+                    c.situacao, sumiram = "X", sumiram + 1
+            s.commit()
+            falta = [c.id_externo for c in exist.values() if not c.detalhado and c.situacao in ("1", "3", "2")
+                     and (c.situacao != "2" or (c.data_pagamento and c.data_pagamento >= PAGAR_DESDE))]
+        nomes = {}
+        sem_contato = False
+        for k, i in enumerate(falta, 1):
+            if k % 10 == 0:
+                andamento(f"Lendo o detalhe das contas ({k} de {len(falta)})...", k, len(falta))
+            dd = (cli.get(f"/contas/pagar/{i}") or {}).get("data") or {}
+            cid = int((dd.get("contato") or {}).get("id") or 0)
+            if cid and cid not in nomes and not sem_contato:
+                try:
+                    ct = (cli.get(f"/contatos/{cid}") or {}).get("data") or {}
+                    nomes[cid] = (ct.get("nome") or ct.get("fantasia") or "")[:200]
+                except BlingErro:
+                    sem_contato = True  # sem permissão de contatos: fica o código
+            with SessionLocal() as s:
+                c = s.scalar(select(ContaPagar).where(ContaPagar.empresa_id == emp_id, ContaPagar.id_externo == i))
+                c.emissao = _data(dd.get("dataEmissao")) or c.emissao
+                c.documento = str(dd.get("numeroDocumento") or "")[:80]
+                c.historico = str(dd.get("historico") or "")
+                cat = (dd.get("categoria") or {}).get("id")
+                c.categoria_codigo = str(cat) if cat else ""
+                c.contato_id = cid or c.contato_id
+                c.contato = nomes.get(cid, c.contato or "")
+                c.detalhado = True
+                s.commit()
+        with SessionLocal() as s:
+            set_config(s, chave, hoje.isoformat())
+            j = s.get(Job, job_id)
+            j.status, j.fim = "OK", agora()
+            j.mensagem = (f"Contas a pagar atualizadas: {len(abertas)} em aberto, {len(pagas)} pagas de "
+                          f"{(hoje - dt.timedelta(days=dias - 1)).strftime('%d/%m/%Y')} a {hoje.strftime('%d/%m/%Y')}"
+                          + (f", {sumiram} saíram da lista (canceladas/excluídas)" if sumiram else "")
+                          + (". Sem permissão para ler os contatos no Bling: aparece o código do fornecedor" if sem_contato else "") + ".")
+            s.commit()
+    except Exception as e:  # noqa: BLE001
+        with SessionLocal() as s:
+            j = s.get(Job, job_id)
+            j.status, j.fim, j.mensagem = "ERRO", agora(), str(e)[:1000]
+            s.commit()
