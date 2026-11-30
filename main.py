@@ -27,10 +27,13 @@ import rotina
 from seguranca import (hash_senha, confere_senha, assinar, verificar, cifrar, decifrar, get_config, set_config)
 import os
 
-VERSAO = "1.19.2"
+VERSAO = "1.19.3"
 COOKIE = "ib_sess"
 RAIZ = Path(__file__).parent
+from fastapi.middleware.gzip import GZipMiddleware  # noqa: E402
+
 app = FastAPI(title="Seller 360", version=VERSAO)
+app.add_middleware(GZipMiddleware, minimum_size=2000)
 app.mount("/static", StaticFiles(directory=RAIZ / "static"), name="static")
 
 
@@ -868,7 +871,7 @@ def ml_painel(eid: int, inicio: str, fim: str, _u=Depends(usuario), s=Depends(ge
     e = _ml_emp(s, eid)
     _periodo_ml(inicio, fim)
     ps = mlauditoria.painel(s, e, inicio, fim)
-    return {"pedidos": ps[-5000:], "total": len(ps), "grupos": mlauditoria.GRUPOS_COBRANCA}
+    return {"pedidos": ps, "total": len(ps), "grupos": mlauditoria.GRUPOS_COBRANCA}  # todos: os totais da tela somam o período inteiro
 
 
 @app.get("/api/empresas/{eid}/mlivre/painel.xlsx")

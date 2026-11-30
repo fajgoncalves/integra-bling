@@ -1249,6 +1249,7 @@ async function mlPainel(e) {
     const ps = r.pedidos.filter((p) => (!q || String(p.order_id).includes(q) || p.descricao.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q) || (p.nota && (p.nota.numero.includes(q) || p.nota.chave.includes(q))))
       && (!f || (f === "dev" && p.devolvido) || (f === "nf" && !["escriturada", "Domínio não lida"].includes(p.dominio)) || (f === "ret" && p.retido) || (f === "sem" && p.fonte !== "extrato") || (f === "neg" && p.resultado < 0)));
     const C = (p, k) => p.componentes[k] || 0;
+    const LIM = 2000;
     const soma = (k) => ps.reduce((a, p) => a + C(p, k), 0);
     const tot = ps.reduce((a, p) => a + p.resultado, 0);
     const outras = (p) => C(p, "parcelamento") + C(p, "outras");
@@ -1256,10 +1257,10 @@ async function mlPainel(e) {
     $("#res").innerHTML = `<div class="kpi"><div>Vendas<b>R$ ${brl(soma("venda"))}</b></div><div>Frete pago pelos compradores<b>R$ ${brl(soma("frete_comprador"))}</b></div>
         <div>Devolvido aos compradores<b class="neg">R$ ${brl(soma("reembolso"))}</b></div><div>Tarifas e fretes<b class="neg">R$ ${brl(soma("tarifa") + soma("frete") + soma("frete_devolucao") + soma("parcelamento") + soma("outras"))}</b></div><div>Product Ads<b class="neg">R$ ${brl(soma("publicidade"))}</b></div>
         <div>Impostos e custo<b class="neg">R$ ${brl(soma("imposto") + soma("cmv"))}</b></div><div>Resultado<b class="${tot < 0 ? "neg" : ""}">R$ ${brl(tot)}</b></div></div>
-      <div class="suave peq" style="margin-bottom:8px">${ps.length} de ${r.total} venda(s). Com o extrato lido, os valores vêm do que entrou e saiu no Mercado Pago (retenções por disputa não entram); sem extrato, do faturamento do ML; sem os dois, do pedido. Clique numa venda para ver a composição, a nota, as cobranças e o extrato.</div>
+      <div class="suave peq" style="margin-bottom:8px">${ps.length} de ${r.total} venda(s)${ps.length > LIM ? ` — os totais acima somam todas; a tabela mostra as ${LIM} mais recentes (o Excel traz todas)` : ""}. Com o extrato lido, os valores vêm do que entrou e saiu no Mercado Pago (retenções por disputa não entram); sem extrato, do faturamento do ML; sem os dois, do pedido. Clique numa venda para ver a composição, a nota, as cobranças e o extrato.</div>
       <div class="rolagem" style="max-height:62vh"><table><tr><th>Data</th><th>Pedido</th><th>Produto</th><th>Nota fiscal</th><th class="num">Venda</th><th class="num">Frete comprador</th><th class="num">Devolvido</th>
         <th class="num">Tarifa</th><th class="num">Frete</th><th class="num">Frete devolução</th><th class="num">Outras</th><th class="num">Product Ads</th><th class="num">Impostos</th><th class="num">Custo</th><th class="num">Resultado</th></tr>
-      ${ps.map((p) => `<tr class="clicavel" data-o="${p.order_id}"><td>${dataBR(p.data)}</td><td class="mono peq">${p.order_id} ${abreML(p.order_id, p.pack_id)}<div class="suave">${esc(p.status)}</div></td>
+      ${ps.slice(-LIM).map((p) => `<tr class="clicavel" data-o="${p.order_id}"><td>${dataBR(p.data)}</td><td class="mono peq">${p.order_id} ${abreML(p.order_id, p.pack_id)}<div class="suave">${esc(p.status)}</div></td>
         <td class="peq">${esc(p.descricao)}<div class="suave">${esc(p.sku)}${p.tipo_anuncio ? ` · ${esc(p.tipo_anuncio)}` : ""}</div></td>
         <td class="peq">${p.nota ? `${esc(p.nota.numero)}<div class="suave">${p.nota.origem === "EMISSOR_ML" ? "emissor ML" : "ERP"}</div>` : ""}<span class="badge ${DOM_ST[p.dominio] || ""}">${esc(p.dominio)}</span></td>
         ${cel(C(p, "venda"))}${cel(C(p, "frete_comprador"))}${cel(C(p, "reembolso"))}${cel(C(p, "tarifa"))}${cel(C(p, "frete"))}${cel(C(p, "frete_devolucao"))}${cel(outras(p))}${cel(C(p, "publicidade"))}${cel(C(p, "imposto"))}
