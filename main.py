@@ -63,6 +63,41 @@ def _bling_agora():  # 1.19.0: atualiza o Bling desde set/2026 para as despesas 
             print(f"[BLING] empresa {eid} erro {ex}", flush=True)
 
 
+def _diag_pagar():  # DIAG temporário (30/11): contas a pagar — filtros e detalhe
+    import time as _t
+    _t.sleep(10)
+    cli = bling.Cliente(1)
+
+    def conta(params):
+        n, tot, ids = 0, 0.0, []
+        for pg in range(1, 60):
+            d = (cli.get("/contas/pagar", {"pagina": pg, "limite": 100, **params}) or {}).get("data") or []
+            n += len(d)
+            tot += sum(float(x.get("valor") or 0) for x in d)
+            ids += [x["id"] for x in d]
+            if len(d) < 100:
+                break
+        return n, round(tot, 2), ids
+    for nome, prm in (("aberto", {"situacoes[]": "1"}),
+                      ("aberto_emissao_ate_3010", {"situacoes[]": "1", "dataEmissaoFinal": "2026-10-30", "dataEmissaoInicial": "2020-01-01"}),
+                      ("aberto_tipofiltro_E", {"situacoes[]": "1", "tipoFiltroData": "E", "dataInicial": "2020-01-01", "dataFinal": "2026-10-30"}),
+                      ("pago_pag_nov", {"situacoes[]": "2", "dataPagamentoInicial": "2026-11-01", "dataPagamentoFinal": "2026-11-30"}),
+                      ("pago_tipofiltro_P_nov", {"situacoes[]": "2", "tipoFiltroData": "P", "dataInicial": "2026-11-01", "dataFinal": "2026-11-30"}),
+                      ("pago_todos", {"situacoes[]": "2"}),
+                      ("parcial", {"situacoes[]": "3"})):
+        try:
+            n, tot, ids = conta(prm)
+            print(f"[DIAG] {nome} n={n} total={tot} ids={ids[:2]}", flush=True)
+            if nome in ("aberto", "pago_tipofiltro_P_nov", "pago_pag_nov") and ids:
+                dd = cli.get(f"/contas/pagar/{ids[0]}")
+                print(f"[DIAG] det {nome} {json.dumps(dd, ensure_ascii=False)[:1500]}", flush=True)
+                for b in ((dd.get("data") or {}).get("borderos") or [])[:1]:
+                    bb = cli.get(f"/borderos/{b}")
+                    print(f"[DIAG] bordero {json.dumps(bb, ensure_ascii=False)[:800]}", flush=True)
+        except Exception as ex:  # noqa: BLE001
+            print(f"[DIAG] {nome} erro {ex}", flush=True)
+
+
 @app.on_event("startup")
 def iniciar():
     db.criar_tabelas()
@@ -115,6 +150,8 @@ def iniciar():
             for p in s.scalars(select(Produto).where(Produto.custo.is_not(None))).all():
                 s.add(ProdutoCusto(produto_id=p.id, mes_inicio="2000-01", custo=p.custo, criado_por=p.custo_por or "migração"))
             set_config(s, "migracao_custo_vigencia", "1")
+        if os.environ.get("INTEGRA_SEM_THREADS") != "1":
+            threading.Thread(target=_diag_pagar, daemon=True).start()
         if get_config(s, "migracao_1190_bling") != "1":
             set_config(s, "migracao_1190_bling", "1")
             s.commit()
